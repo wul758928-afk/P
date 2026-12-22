@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>墨影城堡：三重挑战 · 动作强化版</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#171522;color:#f8edcf;font-family:Georgia,"Noto Serif SC",serif;touch-action:none}
+#wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,#403044,#171522 72%)}
+#hud{width:min(100vw,1100px);display:flex;align-items:center;justify-content:space-between;padding:7px 12px;font-size:14px;gap:8px}
+.meter{height:11px;width:120px;border:2px solid #f8edcf;border-radius:10px;background:#281d25;overflow:hidden;display:inline-block;vertical-align:middle}.fill{height:100%;background:linear-gradient(90deg,#d04a43,#f6b35b);width:100%}
+#game{width:min(100vw,1100px);height:min(68vh,620px);aspect-ratio:16/9;border:4px solid #eadbb7;border-radius:8px;box-shadow:0 0 0 4px #392d34,0 15px 50px #000a;background:#302c3d}
+#controls{width:min(100vw,1100px);display:flex;justify-content:space-between;align-items:center;padding:10px 14px;gap:8px}
+.pad,.actions{display:flex;gap:8px}.ctl,button{border:2px solid #eadbb7;background:linear-gradient(#65505a,#302732);color:#fff1d2;border-radius:12px;min-width:48px;height:45px;font-weight:bold;font-size:17px;box-shadow:0 3px 0 #17121a;touch-action:none}
+.ctl:active,button:active{transform:translateY(2px);box-shadow:0 1px 0 #17121a}.wide{padding:0 13px;font-size:13px}
+#hint{font:12px system-ui;color:#d9c9ac;text-align:center;padding:0 8px 8px}
+#keypanel .panel{max-height:88vh;overflow:auto}#keyrows button{width:100%;height:42px;font-size:14px}#keyrows button.waiting{background:#9a653e}#overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#090812c9;z-index:5}
+.panel{width:min(88vw,420px);text-align:center;background:#342936;border:4px solid #efdfba;border-radius:14px;padding:24px;box-shadow:0 0 0 5px #17121a}
+.panel h1{font-size:26px;margin:0 0 12px}.panel p{line-height:1.6;color:#e8d8bb}.panel button{padding:0 22px;margin:6px}
+@media(max-height:600px){#game{height:58vh}#controls{padding:5px 10px}.ctl,button{height:40px}}
+</style></head>
+<body><div id="wrap">
+<div id="hud"><div>♥ <span id="lives">5</span>　<span class="meter"><span class="fill" id="playerbar"></span></span></div><div id="stage">第一关 · 赤焰剧场</div><div><b id="bossname">胡巴</b> <span class="meter"><span class="fill" id="bossbar"></span></span></div><button id="keysbtn" class="wide">⌨ 键位</button><button id="pause" class="wide">Ⅱ 暂停</button></div>
+<canvas id="game" width="960" height="540"></canvas>
+<div id="controls"><div class="pad"><button class="ctl" data-k="left">◀</button><button class="ctl" data-k="right">▶</button></div><div class="actions"><button class="ctl" data-k="jump">跳</button><button class="ctl" data-k="shoot">射击</button><button class="ctl" data-k="dash">闪避</button><button class="ctl" data-k="crouch">蹲/滑</button></div></div>
+<div id="hint">跑、跳、二段跳、射击、冲刺闪避、蹲伏滑铲；长城堡场景持续横向滚动。键位可自定义。</div>
+</div>
+<div id="overlay"><div class="panel"><h1 id="ovtitle">游戏暂停</h1><p id="ovtext">休息一下，准备继续挑战。</p><button id="resume">继续游戏</button><button id="restart">重新开始</button></div></div>
+<div id="keypanel" style="position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#090812dd;z-index:8">
+  <div class="panel">
+    <h1>自定义键位</h1>
+    <p>点击一个按键框，再按下你想设置的键。设置会保存在这台设备的浏览器中。</p>
+    <div id="keyrows" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;text-align:left;margin:14px 0"></div>
+    <p id="keyhint">选择要修改的动作</p>
+    <button id="keysreset">恢复默认</button><button id="keysclose">完成</button>
+  </div>
+</div>
+<script>
+(()=>{
+const c=document.getElementById('game'),ctx=c.getContext('2d'),W=960,H=540;
+const $=id=>document.getElementById(id);let keys={},touch={},paused=false,gameOver=false,won=false,frame=0,cam=0,stage=0,shake=0;
+const defaultMap={left:'ArrowLeft',right:'ArrowRight',jump:' ',shoot:'x',dash:'Shift',crouch:'ArrowDown'};
+let keyMap={...defaultMap};
+try{const saved=JSON.parse(localStorage.getItem('moYingKeys')||'null');if(saved)keyMap={...defaultMap,...saved}}catch(e){}
+let waitingForKey=null;
+const stages=[
+{name:'第一关 · 赤焰剧场',bossName:'胡巴',sky:'#b75b4e',far:'#733d46',ground:'#49343c',accent:'#f1a06d',boss:'#a84643',hp:100,pattern:0},
+{name:'第二关 · 寒月回廊',bossName:'张卿蛋',sky:'#6b8ba0',far:'#354b66',ground:'#293746',accent:'#a9d4e8',boss:'#557d9b',hp:135,pattern:1},
+{name:'第三关 · 墨影城堡',bossName:'黄瑞',sky:'#625071',far:'#30283f',ground:'#292333',accent:'#c39add',boss:'#59406f',hp:180,pattern:2}
+];
+let player,boss,shots,enemyShots,particles,platforms;
+function reset(){
+player={x:90,y:384,vx:0,vy:0,w:42,h:76,hp:5,face:1,ground:false,inv:0,dash:0,dashCooldown:0,shoot:0,anim:0,jumps:0,crouch:false,slide:0,land:0};
+boss={x:735,y:315,hp:stages[stage].hp,max:stages[stage].hp,t:0,mode:0,
+vx:0,vy:0,homeX:735,homeY:315,attackCooldown:0,movePhase:0};
+shots=[];enemyShots=[];particles=[];cam=0;frame=0;gameOver=false;won=false;paused=false;shake=0;
+platforms=[{x:240,y:390,w:135,h:18},{x:455,y:325,w:125,h:18},{x:630,y:390,w:115,h:18},{x:820,y:300,w:135,h:18},{x:1050,y:365,w:145,h:18},{x:1280,y:315,w:120,h:18},{x:1500,y:385,w:140,h:18},{x:1740,y:320,w:155,h:18},{x:1980,y:385,w:120,h:18},{x:2190,y:290,w:145,h:18},{x:2410,y:360,w:160,h:18},{x:2650,y:300,w:140,h:18},{x:2870,y:390,w:155,h:18},{x:3100,y:320,w:150,h:18},{x:3330,y:380,w:180,h:18}];
+$('stage').textContent=stages[stage].name;$('bossname').textContent=stages[stage].bossName;$('overlay').style.display='none';$('pause').textContent='Ⅱ 暂停';updateHud();
+}
+function updateHud(){$('lives').textContent=player.hp;$('playerbar').style.width=(player.hp/5*100)+'%';$('bossbar').style.width=Math.max(0,boss.hp/boss.max*100)+'%'}
+function ellipse(x,y,rx,ry,col){ctx.fillStyle=col;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill()}
+function line(x1,y1,x2,y2,col,w=5){ctx.strokeStyle=col;ctx.lineWidth=w;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke()}
+function drawCloud(x,y,s,col){ellipse(x,y,48*s,18*s,col);ellipse(x-27*s,y+3*s,27*s,18*s,col);ellipse(x+28*s,y+2*s,31*s,19*s,col)}
+function bg(){
+const s=stages[stage];let g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,s.sky);g.addColorStop(1,'#e4b58a');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ellipse(760,110,57,57,'#f6e2b4');ellipse(760,110,48,48,'#fff0c9');
+for(let i=0;i<7;i++){let x=((i*190-cam*.18)%(W+220)+W+220)%(W+220)-80;drawCloud(x,90+(i%3)*38,1+(i%2)*.25,'#f0d3b6aa')}
+ctx.fillStyle=s.far;
+for(let i=0;i<18;i++){let x=((i*150-cam*.35)%(W+180)+W+180)%(W+180)-80;let h=100+(i*37%120);ctx.fillRect(x,380-h,45,h);ctx.beginPath();ctx.moveTo(x-12,380-h);ctx.lineTo(x+22,330-h);ctx.lineTo(x+57,380-h);ctx.fill();ctx.fillRect(x+12,380-h-35,10,35)}
+// crooked trees and distant castle silhouette
+for(let i=0;i<10;i++){let x=((i*260-cam*.52)%(W+300)+W+300)%(W+300)-100;line(x,420,x+8,300,'#302b3c',8);line(x+4,340,x-30,310,'#302b3c',6);line(x+5,360,x+38,325,'#302b3c',6)}
+ctx.fillStyle='#292638';ctx.beginPath();ctx.moveTo(530,405);ctx.lineTo(530,290);ctx.lineTo(560,245);ctx.lineTo(590,290);ctx.lineTo(590,405);ctx.lineTo(620,405);ctx.lineTo(620,270);ctx.lineTo(650,210);ctx.lineTo(680,270);ctx.lineTo(680,405);ctx.lineTo(710,405);ctx.lineTo(710,300);ctx.lineTo(740,250);ctx.lineTo(770,300);ctx.lineTo(770,405);ctx.fill();
+}
+// hand-inked platform tiles
+function drawPlatform(p){let x=p.x-cam;if(x>W+30||x+p.w< -30)return;ctx.fillStyle='#51404a';ctx.fillRect(x,p.y,p.w,18);ctx.fillStyle=stages[stage].accent;ctx.fillRect(x,p.y,p.w,5);ctx.strokeStyle='#211e2a';ctx.lineWidth=3;ctx.strokeRect(x,p.y,p.w,18);for(let i=12;i<p.w;i+=28){line(x+i,p.y+8,x+i-4,p.y+16,'#92766c',2)}}
+function drawGround(){ctx.fillStyle=stages[stage].ground;ctx.fillRect(0,460,W,80);ctx.fillStyle=stages[stage].accent;ctx.fillRect(0,458,W,6);for(let x=-((cam*.8)%70);x<W;x+=70){ctx.fillStyle='#c39a78';ctx.fillRect(x,477,40,4);ctx.fillRect(x+18,495,24,3)}}
+function glove(x,y){ellipse(x,y,11,13,'#fff0d2');ellipse(x+5,y-5,5,8,'#fff0d2')}
+function drawGirl(){
+let x=player.x-cam,y=player.y,run=Math.sin(player.anim*.34)*7;
+ctx.save();if(player.dash>0){ctx.translate(x+21,y+38);ctx.rotate(-player.face*.16);ctx.translate(-x-21,-y-38)}if(player.crouch){y+=19;}
+ctx.save();if(player.inv>0&&Math.floor(frame/4)%2===0)ctx.globalAlpha=.42;
+ellipse(x+20,y+74,23,6,'#1c1b25aa');
+line(x+10,y+50,x+7+run,y+(player.crouch?55:68),'#24232b',9);line(x+28,y+50,x+33-run,y+(player.crouch?55:68),'#24232b',9);
+ellipse(x+7+run,y+(player.crouch?57:70),12,7,'#171820');ellipse(x+34-run,y+(player.crouch?57:70),12,7,'#171820');
+ctx.fillStyle='#24232d';ctx.beginPath();ctx.moveTo(x+7,y+27);ctx.lineTo(x+36,y+27);ctx.lineTo(x+45,y+57);ctx.quadraticCurveTo(x+20,y+65,x-1,y+56);ctx.fill();
+ctx.strokeStyle='#11131b';ctx.lineWidth=3;ctx.stroke();
+ctx.fillStyle='#eee7d8';ctx.beginPath();ctx.moveTo(x+12,y+28);ctx.lineTo(x+30,y+28);ctx.lineTo(x+22,y+42);ctx.fill();
+line(x+9,y+34,x+(player.dash>0?-13:-1),y+48,'#24232d',8);line(x+34,y+34,x+(player.dash>0?56:44),y+44,'#24232d',8);glove(x+(player.dash>0?-13:-1),y+49);glove(x+(player.dash>0?56:45),y+44);
+ellipse(x+21,y+15,18,21,'#f1c9a9');ellipse(x+20,y+6,20,13,'#171720');ellipse(x+6,y+16,7,15,'#171720');ellipse(x+35,y+10,7,17,'#171720');
+ctx.fillStyle='#fff';ellipse(x+15,y+15,5,7,'#fff');ellipse(x+27,y+15,5,7,'#fff');ellipse(x+16,y+16,2,4,'#16151a');ellipse(x+28,y+16,2,4,'#16151a');line(x+18,y+27,x+25,y+27,'#9c4e50',2);
+line(x+7,y+4,x+13,y+1,'#e8e1d3',3);line(x+17,y+0,x+23,y-2,'#e8e1d3',3);
+ctx.restore();ctx.restore();
+}
+function face(cx,cy,r,variant){ellipse(cx,cy,r+3,r+5,'#17151d');ellipse(cx,cy,r,r,'#e8c4a4');ctx.fillStyle='#17151d';ctx.beginPath();ctx.moveTo(cx-r,cy-r*.35);ctx.quadraticCurveTo(cx,cy-r*1.35,cx+r,cy-r*.45);ctx.lineTo(cx+r*.7,cy-r*.75);ctx.lineTo(cx-r*.3,cy-r*.85);ctx.fill();ellipse(cx-r*.32,cy,3,4,'#18151b');ellipse(cx+r*.32,cy,3,4,'#18151b');line(cx-r*.18,cy+r*.42,cx+r*.24,cy+r*.4,variant===2?'#6d293b':'#8b4c4b',2)}
+function drawBoss(){
+let x=boss.x-cam,y=boss.y,phase=boss.t;let col=stages[stage].boss;
+ellipse(x,y+116,80,15,'#17151d77');
+ctx.save();ctx.font='bold 22px Georgia,serif';ctx.textAlign='center';
+ctx.lineWidth=5;ctx.strokeStyle='#211923';ctx.strokeText(stages[stage].bossName,x,y-88);
+ctx.fillStyle='#fff0cc';ctx.fillText(stages[stage].bossName,x,y-88);ctx.restore();
+if(stage===2){ // shadow cloak boss
+ctx.fillStyle='#282331';ctx.beginPath();ctx.moveTo(x-55,y+25);ctx.quadraticCurveTo(x-100,y+110,x-72,y+145);ctx.lineTo(x+75,y+145);ctx.quadraticCurveTo(x+100,y+70,x+52,y+25);ctx.closePath();ctx.fill();
+for(let i=0;i<3;i++){let yy=y-8+i*29;face(x+(i===0?0:(i===1?-38:38)),yy,27,2)}
+}else{
+ctx.fillStyle=col;ctx.beginPath();ctx.moveTo(x-50,y+20);ctx.quadraticCurveTo(x-75,y+100,x-45,y+125);ctx.lineTo(x+48,y+125);ctx.quadraticCurveTo(x+78,y+70,x+50,y+20);ctx.fill();
+if(stage===0){face(x,y-8,39,0);face(x-38,y+43,25,0);face(x+38,y+43,25,0)}
+else{face(x,y-12,42,1);face(x-34,y+47,24,1);face(x+34,y+47,24,1)}
+}
+line(x-42,y+45,x-83,y+85,'#211e27',9);glove(x-88,y+88);line(x+42,y+45,x+82,y+83,'#211e27',9);glove(x+87,y+86);
+line(x-22,y+120,x-32,y+150,'#211e27',10);line(x+22,y+120,x+32,y+150,'#211e27',10);ellipse(x-34,y+153,18,9,'#171720');ellipse(x+34,y+153,18,9,'#171720');
+}
+function burst(x,y,r,col){ctx.fillStyle=col;ctx.beginPath();for(let i=0;i<16;i++){let a=i*Math.PI/8,rr=i%2?r*.65:r;let px=x+Math.cos(a)*rr,py=y+Math.sin(a)*rr;i?ctx.lineTo(px,py):ctx.moveTo(px,py)}ctx.closePath();ctx.fill()}
+function shoot(){if(player.shoot>0)return;player.shoot=12;shots.push({x:player.x+player.face*28,y:player.y+31,vx:player.face*9,life:100})}
+function enemyAttack(){
+let t=boss.t,kind=stage;
+const aim=(speed,spread=0)=>{const sx=boss.x-48,sy=boss.y+65,tx=player.x+20,ty=player.y+34;
+ const a=Math.atan2(ty-sy,tx-sx);enemyShots.push({x:sx,y:sy,vx:Math.cos(a+spread)*speed,vy:Math.sin(a+spread)*speed,r:12,life:200})};
+if(kind===0){if(t%125===0)aim(4.0,-0.12);if(t%95===0){for(let i=-1;i<=1;i++)enemyShots.push({x:boss.x-50,y:boss.y+70,vx:-4,vy:i*1.7-0.5,r:12,life:180})}if(t%175===0)enemyShots.push({x:boss.x-60,y:boss.y+25,vx:-3.2,vy:3,r:18,life:180})}
+if(kind===1){if(t%110===0){aim(4.8,-0.22);aim(4.8,0.22)}if(t%80===0){for(let i=0;i<5;i++)enemyShots.push({x:boss.x-50,y:boss.y+30,vx:-4.2,vy:(i-2)*1.15,r:10,life:180})}if(t%150===0)for(let i=0;i<8;i++){let a=Math.PI*2*i/8;enemyShots.push({x:boss.x-35,y:boss.y+50,vx:Math.cos(a)*3.3-1,vy:Math.sin(a)*3.3,r:9,life:180})}}
+if(kind===2){if(t%85===0){aim(5.5,-0.18);aim(5.5,0);aim(5.5,0.18)}if(t%65===0){for(let i=0;i<3;i++)enemyShots.push({x:boss.x-50,y:boss.y+25+i*22,vx:-5,vy:(player.y-boss.y)*.009+(i-1)*.8,r:13,life:180})}if(t%130===0)enemyShots.push({x:boss.x-30,y:boss.y+110,vx:-2.5,vy:-5,r:23,life:180})}
+}
+function hit(){if(player.inv>0||player.dash>0)return;player.hp--;player.inv=85;shake=10;for(let i=0;i<10;i++)particles.push({x:player.x,y:player.y+30,vx:(Math.random()-.5)*5,vy:-Math.random()*4,life:25});updateHud();if(player.hp<=0){gameOver=true;showPanel('挑战失败','再试一次！熟悉 Boss 的攻击节奏，就能找到通关机会。')}}
+function showPanel(title,txt){paused=true;$('ovtitle').textContent=title;$('ovtext').textContent=txt;$('overlay').style.display='flex'}
+function update(){
+if(paused||gameOver||won)return;frame++;if(shake>0)shake*=.8;
+let left=keys.ArrowLeft||keys.a||touch.left,right=keys.ArrowRight||keys.d||touch.right;
+const moveSpeed=5.8,accel=1.25;
+const crouchDown=keys[keyMap.crouch]||keys.ArrowDown||touch.crouch;player.crouch=!!crouchDown&&player.ground;
+if(player.crouch&&Math.abs(player.vx)>2.2&&player.slide<=0){player.slide=18;player.vx=player.face*8.5;}if(player.slide>0)player.slide--;
+if(left){player.vx=Math.max(-moveSpeed,player.vx-accel);player.face=-1}
+else if(right){player.vx=Math.min(moveSpeed,player.vx+accel);player.face=1}
+else player.vx*=.72;
+if((keys[keyMap.jump]||touch.jump)&&player.jumps<2&&!player.jumpWasDown){player.vy=player.jumps===0?-13.6:-11.8;player.jumps++;player.ground=false;player.land=0;for(let i=0;i<5;i++)particles.push({x:player.x+20,y:player.y+70,vx:(Math.random()-.5)*3,vy:Math.random()*-2,life:18})}
+player.jumpWasDown=!!(keys[keyMap.jump]||touch.jump);
+if(!(keys[keyMap.jump]||touch.jump)&&player.vy < -4)player.vy+=0.34;
+if((keys[keyMap.dash]||touch.dash)&&player.dash<=0&&player.dashCooldown<=0){player.dash=12;player.dashCooldown=48;player.inv=Math.max(player.inv,22);player.vx=player.face*12;for(let i=0;i<4;i++)particles.push({x:player.x+20,y:player.y+38,vx:-player.face*(2+Math.random()*3),vy:(Math.random()-.5)*3,life:22})}
+if(player.dashCooldown>0)player.dashCooldown--;if(player.dash>0){player.vx=player.face*12;if(frame%2===0)particles.push({x:player.x+20,y:player.y+38,vx:-player.face*2,vy:0,life:14})}
+if((keys[keyMap.shoot]||keys[String(keyMap.shoot).toUpperCase()]||touch.shoot)&&frame%7===0)shoot();
+if(player.dash>0)player.dash--;if(player.inv>0)player.inv--;if(player.shoot>0)player.shoot--;player.anim++;
+player.vy+=.52;let oldY=player.y;player.x+=player.vx;player.y+=player.vy;player.ground=false;
+if(player.y+player.h>=460){player.y=460-player.h;player.vy=0;if(!player.ground)player.land=8;player.ground=true;player.jumps=0}
+for(const p of platforms){if(player.x+player.w>p.x&&player.x<p.x+p.w&&oldY+player.h<=p.y+4&&player.y+player.h>=p.y&&player.vy>=0){player.y=p.y-player.h;player.vy=0;if(!player.ground)player.land=8;player.ground=true;player.jumps=0}}
+player.x=Math.max(15,Math.min(3600,player.x));cam=Math.max(0,Math.min(2700,player.x-280));if(player.land>0)player.land--;boss.t++;
+// Bosses actively roam, pursue and reposition instead of standing still.
+const bt=boss.t, dx=(player.x+20)-boss.x, dy=(player.y+30)-(boss.y+70);
+const rage=boss.hp/boss.max<0.5?1.38:1;
+if(stage===0){
+  boss.x += Math.sin(bt*0.035)*2.0 + Math.sign(dx)*0.65;
+  boss.y = 285 + Math.sin(bt*0.055)*72;
+  if(bt%210>150)boss.x += Math.sign(dx)*2.8;
+}else if(stage===1){
+  boss.x += Math.sin(bt*0.045)*3.0 + Math.sign(dx)*1.05;
+  boss.y = 260 + Math.sin(bt*0.075)*95;
+  if(bt%175>118){boss.x += Math.sign(dx)*3.6;boss.y += Math.sign(dy)*1.2}
+}else{
+  boss.x += Math.sin(bt*0.06)*3.4 + Math.sign(dx)*1.4*rage;
+  boss.y = 245 + Math.sin(bt*0.09)*115;
+  if(bt%145>88){boss.x += Math.sign(dx)*4.4*rage;boss.y += Math.sign(dy)*2.0}
+}
+boss.x=Math.max(player.x+205,Math.min(player.x+650,boss.x));
+boss.y=Math.max(150,Math.min(360,boss.y));
+// Contact with the boss is dangerous too.
+if(Math.abs(player.x+20-boss.x)<68 && Math.abs(player.y+38-(boss.y+75))<82)hit();
+enemyAttack();
+for(const s of shots){s.x+=s.vx;s.life--;if(Math.abs(s.x-boss.x)<65&&Math.abs(s.y-(boss.y+55))<100){s.life=0;boss.hp-=2;burst(s.x,s.y,9,'#fff0c9')}}
+shots=shots.filter(s=>s.life>0);
+for(const e of enemyShots){e.x+=e.vx;e.y+=e.vy;e.life--;if(Math.hypot(e.x-(player.x+20),e.y-(player.y+35))<e.r+18){e.life=0;hit()}}
+enemyShots=enemyShots.filter(e=>e.life>0);
+for(const p of particles){p.x+=p.vx;p.y+=p.vy;p.vy+=.2;p.life--}particles=particles.filter(p=>p.life>0);
+if(boss.hp<=0){if(stage<2){stage++;reset();showPanel('击败 '+stages[stage-1].bossName+'！',stages[stage].bossName+' 正在等待挑战。')}else{won=true;showPanel('城堡征服成功！','三重挑战全部完成！你打败了胡巴、张卿蛋和黄瑞。')}}
+updateHud();
+}
+function draw(){
+ctx.save();if(shake>1)ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
+bg();drawGround();platforms.forEach(drawPlatform);
+for(let i=0;i<shots.length;i++){let s=shots[i];ellipse(s.x-cam,s.y,9,7,'#fff1ca');ellipse(s.x-cam-2,s.y-2,3,2,'#fff')}
+for(let e of enemyShots){ellipse(e.x-cam,e.y,e.r,e.r,stage===2?'#9b78c0':'#f3d7aa');ellipse(e.x-cam-3,e.y-3,e.r*.35,e.r*.35,'#fff2d6')}
+drawBoss();drawGirl();
+for(let p of particles)burst(p.x-cam,p.y,5,'#f4dfb5');
+ctx.restore();
+}
+function loop(){update();draw();requestAnimationFrame(loop)}
+function setKey(k,v){touch[k]=v}
+document.querySelectorAll('[data-k]').forEach(b=>{let k=b.dataset.k;b.addEventListener('pointerdown',e=>{e.preventDefault();setKey(k,true)});['pointerup','pointercancel','pointerleave'].forEach(ev=>b.addEventListener(ev,()=>setKey(k,false)))});
+window.addEventListener('keydown',e=>{
+  if(waitingForKey){e.preventDefault();keyMap[waitingForKey]=e.key;localStorage.setItem('moYingKeys',JSON.stringify(keyMap));waitingForKey=null;renderKeyRows();$('keyhint').textContent='设置已保存！';return}
+  keys[e.key]=true;keys[e.key.toLowerCase()]=true;if([' ','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))e.preventDefault()
+});
+window.addEventListener('keyup',e=>{keys[e.key]=false;keys[e.key.toLowerCase()]=false});
+function keyLabel(k){return k===' '?'空格':k==='ArrowLeft'?'←':k==='ArrowRight'?'→':k==='ArrowUp'?'↑':k==='Shift'?'Shift':k.length===1?k.toUpperCase():k}
+function renderKeyRows(){
+ const names={left:'向左移动',right:'向右移动',jump:'跳跃/二段跳',shoot:'射击',dash:'闪避/冲刺',crouch:'蹲伏/滑铲'};
+ $('keyrows').innerHTML='';
+ Object.entries(names).forEach(([id,label])=>{
+   const b=document.createElement('button');b.textContent=label+'：'+keyLabel(keyMap[id]);
+   if(waitingForKey===id)b.classList.add('waiting');
+   b.onclick=()=>{waitingForKey=id;$('keyhint').textContent='请按下新的「'+label+'」按键';renderKeyRows()};
+   $('keyrows').appendChild(b);
+ });
+}
+$('keysbtn').onclick=()=>{paused=true;$('keypanel').style.display='flex';renderKeyRows();$('keyhint').textContent='点击动作，再按下想绑定的键';};
+$('keysclose').onclick=()=>{$('keypanel').style.display='none';waitingForKey=null;paused=false};
+$('keysreset').onclick=()=>{keyMap={...defaultMap};localStorage.setItem('moYingKeys',JSON.stringify(keyMap));waitingForKey=null;renderKeyRows();$('keyhint').textContent='已恢复默认键位'};
+
+$('pause').onclick=()=>{if(gameOver||won)return;paused=true;$('ovtitle').textContent='游戏暂停';$('ovtext').textContent='按继续回到战斗。';$('overlay').style.display='flex';$('pause').textContent='▶ 继续'};
+$('resume').onclick=()=>{paused=false;$('overlay').style.display='none';$('pause').textContent='Ⅱ 暂停'};
+$('restart').onclick=()=>{stage=0;reset()};
+reset();loop();
+})();
+</script></body></html>
